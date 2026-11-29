@@ -82,8 +82,7 @@ a = Analysis(
         "tracker.calibration",
         "utils.config",
         "utils.export",
-        "utils.export_plot",
-        "utils.normalization"
+        "utils.export_plot"
     ],
     hookspath=[],
     hooksconfig={},
