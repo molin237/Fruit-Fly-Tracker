@@ -840,7 +840,7 @@ def finish_cancelled_tracking():
 
 def norm_position(positions):
     """
-    Performs a normalization on the cx and cy coordinates of multiple flies' positions
+    Performs a normalization on the cx and cy coordinates of a single fly's position
     to provide more readable data for researchers
 
     Original: origin (0,0) is located at the top left corner
@@ -853,7 +853,7 @@ def norm_position(positions):
 
     args:
         positions: list of (frame_num, cx, cy, distance_cm, velocity_cm_s) tuples
-                   returned by track_fly()
+                   returned by track_fly() in tracking.py
     returns:
         new_positions list with normalized cx and cy
     """
@@ -886,6 +886,19 @@ def norm_position(positions):
     return new_positions
 
 def norm_results(results):
+    """
+    Performs a normalization on the cx and cy coordinates of multiple flies' positions
+    to provide more readable data for researchers
+
+    Iterates through results for positions and summaries of each fly,
+    calls norm_position() for implementation
+
+    args:
+        results: list of (position, summary) tuples
+                   returned by track_flies() in multi_tracking.py
+    returns:
+        new_results list with normalized cx and cy in positions
+    """
     new_results = []
 
     for i, (positions, summary) in enumerate(results):
