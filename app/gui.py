@@ -7,11 +7,12 @@ from tkinterdnd2 import DND_FILES, TkinterDnD
 import customtkinter as ctk
 from PIL import Image, ImageTk
 import queue
+import numpy as np
  
 from tracker.tracking import track_fly, build_run_output_dir
 from tracker.multi_tracking import track_flies
 from utils.export import export_csv, export_multi_csv
-from utils.export_plot import export_trace_plot
+from utils.export_plot import export_trace_plot, export_multi_trace_plot
 from utils.config import (
     load_config,
     save_config,
@@ -634,7 +635,7 @@ def on_canvas_release(event):
 
     if rw > 0 and rh > 0:
         app_state["roi"] = (rx, ry, rw, rh)
-        label.configure(text=f"ROI selected: x={rx}, y={ry}, w={rw}, h={rh}\nStarting tracking...")
+        label.configure(text=f"ROI selected:\nx={rx}, y={ry}, w={rw}, h={rh}\nStarting tracking...",wraplength=200)
         mode = None
         clear_roi_overlay()
         start_tracking()
@@ -724,7 +725,7 @@ def set_progress(value, status_text=None):
     root.after(0, do_update)
 
 
-def update_results_panel(summary_or_results, csv_path, multi=False):
+def update_results_panel(summary_or_results, csv_path, plot_path, multi=False):
     """
     Output to the results panel in the bottom half of the left panel
  
@@ -817,6 +818,23 @@ def update_results_panel(summary_or_results, csv_path, multi=False):
         justify="left",
     ).pack(fill="x")
 
+    ctk.CTkLabel(
+        csv_frame,
+        text="Trace Plot",
+        font=ctk.CTkFont(size=12),
+        text_color=("gray50", "gray60"),
+        anchor="w",
+    ).pack(fill="x")
+
+    ctk.CTkLabel(
+        csv_frame,
+        text=os.path.basename(plot_path) if plot_path else "export failed",
+        font=ctk.CTkFont(size=11, weight="bold"),
+        anchor="w",
+        wraplength=200,  # arbitrarily wraping at 200px, within 250px left panel
+        justify="left",
+    ).pack(fill="x")
+
 # separate threads/functions for tracking
 
 def request_cancel():
@@ -846,6 +864,74 @@ def finish_cancelled_tracking():
     )
     select_btn.configure(state="normal")
 
+def norm_position(positions):
+    """
+    Performs a normalization on the cx and cy coordinates of a single fly's position
+    to provide more readable data for researchers
+
+    Original: origin (0,0) is located at the top left corner
+    Positive x-axis goes from left to right
+    Positive y-axis goes from top to bottom
+
+    Normalized: origin (0,0) is where each of the fruit fly runs begin
+    Positive x-axis goes from left to right
+    Positive y-axis goes from bottom to top
+
+    args:
+        positions: list of (frame_num, cx, cy, distance_cm, velocity_cm_s) tuples
+                   returned by track_fly() in tracking.py
+    returns:
+        new_positions list with normalized cx and cy
+    """
+    temp_x = []
+    temp_y = []
+    new_positions = []
+
+    # Make temporary copy from positions tuple
+    for frame_num, cx, cy, distance_cm, velocity_cm_s in positions:
+        temp_x.append(cx)
+        temp_y.append(cy)
+    temp_x = np.array(temp_x)
+    temp_y = np.array(temp_y)
+
+    # Select all values that are not NaN
+    norm_x_mask = ~np.isnan(temp_x)
+    norm_y_mask = ~np.isnan(temp_y)
+
+    # Normalize all coordinates so that trace starts at x=0, y=0
+    temp_x[norm_x_mask] -= temp_x[norm_x_mask][0]
+    temp_y[norm_y_mask] -= temp_y[norm_y_mask][0]
+
+    # Flip sign of Y-coordinates so that it is increasing rather than decreasing
+    temp_y = [-value for value in temp_y]
+
+    # Create new tuple
+    for i, data in enumerate(positions):
+        new_positions.append(data[:1] + (temp_x[i],) + (temp_y[i],) + data[3:])
+
+    return new_positions
+
+def norm_results(results):
+    """
+    Performs a normalization on the cx and cy coordinates of multiple flies' positions
+    to provide more readable data for researchers
+
+    Iterates through results for positions and summaries of each fly,
+    calls norm_position() for implementation
+
+    args:
+        results: list of (position, summary) tuples
+                   returned by track_flies() in multi_tracking.py
+    returns:
+        new_results list with normalized cx and cy in positions
+    """
+    new_results = []
+
+    for i, (positions, summary) in enumerate(results):
+        new_results.append((norm_position(positions), summary))
+
+    return new_results
+
 def run_tracking(path, scale, roi):
     """
     Single fly tracking thread
@@ -872,24 +958,25 @@ def run_tracking(path, scale, roi):
             root.after(0, finish_cancelled_tracking)
             return
 
+        # Perform normalization
+        positions = norm_position(positions)
+
         # export CSV and return path
         # export trace plot, does not need to use returned path
-        # fly label = None for now since we are doing 1 fly
-        # when multi fly tracking starts we just label fly_label="fly_0x" etc.
 
         csv_path = export_csv(positions, summary, fly_label=None)
-        export_trace_plot(positions, fly_label="Fly_01")
+        plot_path = export_trace_plot(positions, fly_label="Fly 1")
         
         # when tracking is complete
         root.after(0, lambda: set_progress(1.0))
         root.after(0, lambda: cancel_btn.pack_forget())
         root.after(0, lambda: label.configure(text="Tracking complete!\nSaved to output_videos,\noutput_data, and output_plot"))
-        root.after(0, lambda: update_results_panel(summary, csv_path))
+        root.after(0, lambda: update_results_panel(summary, csv_path, plot_path))
         root.after(0, lambda: select_btn.configure(state="normal"))
 
     except Exception as e:
         root.after(0, lambda: cancel_btn.pack_forget())
-        root.after(0, lambda: label.configure(text=f"Tracking failed:\n{e}"))
+        root.after(0, lambda: label.configure(text=f"Tracking failed:\n{e}",wraplength=200))
         root.after(0, lambda: select_btn.configure(state="normal"))
 
 def run_multi_tracking(path, scale, rois):
@@ -926,18 +1013,22 @@ def run_multi_tracking(path, scale, rois):
         if cancel_requested:
             root.after(0, finish_cancelled_tracking)
             return
+
+        # Perform normalization
+        results = norm_results(results)
  
         csv_path = export_multi_csv(results)
+        plot_path = export_multi_trace_plot(results)
         n_completed = len(results) 
         root.after(0, lambda: set_progress(1.0, status_text="Done"))
         root.after(0, lambda: cancel_btn.pack_forget())
         root.after(0, lambda: label.configure(text=f"Tracking complete.\n{n_completed}/{n} flies tracked.\nSaved to output_videos"))
-        root.after(0, lambda: update_results_panel(results, csv_path, multi=True))
+        root.after(0, lambda: update_results_panel(results, csv_path, plot_path, multi=True))
         root.after(0, lambda: select_btn.configure(state="normal"))
  
     except Exception as e:
         root.after(0, lambda: cancel_btn.pack_forget())
-        root.after(0, lambda: label.configure(text=f"Tracking failed:\n{e}"))
+        root.after(0, lambda: label.configure(text=f"Tracking failed:\n{e}",wraplength=200))
         root.after(0, lambda: select_btn.configure(state="normal"))
 
 def toggle_tracing():

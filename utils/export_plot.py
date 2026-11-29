@@ -1,5 +1,4 @@
 import os
-import csv
 import matplotlib
 matplotlib.use("Agg") # Uses Anti-Grain Geometry backend, doesn't show graph when finished processing
 import matplotlib.pyplot as plt
@@ -38,10 +37,9 @@ def generate_plot_filename(fly_label=None, multi=False):
         return f"fly_tracking_{fly_label}_{timestamp}.png"
     return f"fly_tracking_{timestamp}.png"
 
-
 def export_trace_plot(positions, fly_label=None, output_dir=None):
     """
-    Write tracking results to graphical plot
+    Draw tracking results onto a graphical plot
     Displays a graphical representation of a single fly's position
     within the ROI as it travels up the tube.
 
@@ -66,31 +64,28 @@ def export_trace_plot(positions, fly_label=None, output_dir=None):
     filepath = os.path.join(output_dir, filename)
 
     try:
-        tempx = []
-        tempy = []
-
         # Make temporary copy from positions tuple
+        plot_x = []
+        plot_y = []
         for frame_num, cx, cy, distance_cm, velocity_cm_s in positions:
-            tempx.append(cx)
-            tempy.append(cy)
+            plot_x.append(cx)
+            plot_y.append(cy)
+        plot_x = np.array(plot_x)
+        plot_y = np.array(plot_y)
 
-        tempx = np.array(tempx)
-        tempy = np.array(tempy)
-
-        plt.plot(tempx, tempy, label=f"{fly_label}")
-        plt.xlabel("X Coordinate")
-        plt.ylabel("Y Coordinate")
-        plt.title(f"Fruit Fly Path Trace")
-
-        # Reverse the y-axis to show fly moving up the tube
-        plt.gca().invert_yaxis()
-
+        plt.figure(figsize=(5, 7))
+        plt.plot(plot_x, plot_y, label=f"{fly_label}")
+        plt.xlabel("X Coordinate (px)")
+        plt.ylabel("Y Coordinate (px)")
+        plt.title("Fruit Fly Path Trace")
         plt.legend(
             title="Experimental Runs",
-            loc="best",
+            loc="upper left",
             fontsize=10,
-            frameon=True
+            frameon=True,
+            bbox_to_anchor=(1, 1)
         )
+        plt.tight_layout()
         plt.savefig(filepath, dpi=300)
         plt.close()
 
@@ -103,22 +98,18 @@ def export_trace_plot(positions, fly_label=None, output_dir=None):
     
 def export_multi_trace_plot(results, output_dir=None):
     """
-    Write multi-fly tracking results to one CSV (user req)
+    Draw multi-fly tracking results onto a graphical plot
+    Displays a graphical representation of multiple flies' position
+    within each ROI as it travels up the tube.
  
-    export_csv has a summary block + per-frame block for one fly,
-    but this produces two flat tables that span all flies:
- 
-    1. Summary has one row per fly
-    2. Per-frame table has one row per tracked frame per fly,rows are grouped by fly_id then ordered by frame
- 
-    having fly_id as a column (rather than separate files) makes it easy
-    to filter and compare flies in pandas, Excel, or R for future use
+    Furthermore, performs a normalization so that all fruit fly paths originate
+    at the point x=0
  
     args:
         results: list of (positions, summary) tuples returned by track_flies(), in fly_id order (index 0 = fly 1)
         output_dir: override the default output_data/ folder (for testing)
     returns:
-        full path to the saved CSV, or None if export failed
+        full path to the saved PNG, or None if export failed
     """
     if not results:
         print("Multi export skipped: no results to write.")
@@ -131,60 +122,37 @@ def export_multi_trace_plot(results, output_dir=None):
     filepath = os.path.join(output_dir, filename)
  
     try:
-        with open(filepath, "w", newline="") as f:
-            writer = csv.writer(f)
+        plt.figure(figsize=(5, 7))
+        for i, (positions, summary) in enumerate(results):
+            fly_id = i + 1
+
+            # Make temporary copy from positions tuple
+            plot_x = []
+            plot_y = []
+            for frame_num, cx, cy, distance_cm, velocity_cm_s in positions:
+                plot_x.append(cx)
+                plot_y.append(cy)
+            plot_x = np.array(plot_x)
+            plot_y = np.array(plot_y)
+
+            plt.plot(plot_x, plot_y, label=f"Fly {fly_id}")
+        plt.xlabel("X Coordinate (px)")
+        plt.ylabel("Y Coordinate (px)")
+        plt.title("Fruit Fly Multi Path Trace")
+        plt.legend(
+            title="Experimental Runs",
+            loc="upper left",
+            fontsize=10,
+            frameon=True,
+            bbox_to_anchor=(1, 1)
+        )
+        plt.tight_layout()
+        plt.savefig(filepath, dpi=300)
+        plt.close()
  
-            # each fly summary
-            writer.writerow(["# SUMMARY (one row per fly)"])
-            writer.writerow([
-                "fly_id",
-                "total_distance_cm", "total_distance_mm",
-                "avg_velocity_cm_s", "active_time_s",
-                "total_frames", "tracked_frames", "pct_tracked",
-            ])
- 
-            for i, (positions, summary) in enumerate(results):
-                fly_id = i + 1
-                writer.writerow([
-                    fly_id,
-                    summary["total_distance_cm"],
-                    round(summary["total_distance_cm"] * 10, 4),
-                    summary["avg_velocity_cm_s"],
-                    summary["active_time_s"],
-                    summary["total_frames"],
-                    summary["tracked_frames"],
-                    summary["pct_tracked"],
-                ])
- 
-            writer.writerow([])
- 
-            # per-frame data ouiput
-            writer.writerow(["# PER-FRAME DATA (one row per tracked frame per fly)"])
-            writer.writerow([
-                "fly_id", "frame", "timestamp_s",
-                "x_px", "y_px", "distance_cm", "velocity_cm_s",
-            ])
- 
-            for i, (positions, summary) in enumerate(results):
-                fly_id = i + 1
-                fps = (summary["tracked_frames"] / summary["active_time_s"]
-                       if summary["active_time_s"] > 0 else 30.0)
- 
-                for frame_num, cx, cy, distance_cm, velocity_cm_s in positions:
-                    timestamp_s = round(frame_num / fps, 4)
-                    writer.writerow([
-                        fly_id,
-                        frame_num,
-                        timestamp_s,
-                        cx,
-                        cy,
-                        round(distance_cm, 6),
-                        round(velocity_cm_s, 4),
-                    ])
- 
-        print(f"Multi CSV saved to: {filepath}")
+        print(f"Multi trace plot saved to: {filepath}")
         return filepath
  
     except Exception as e:
-        print(f"Multi CSV export failed: {e}")
+        print(f"Multi trace plot export failed: {e}")
         return None

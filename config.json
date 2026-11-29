@@ -85,5 +85,6 @@
   "static_mask_build_max_area": 2000,
   "static_bottom_exclusion_px": 50,
   "output_folder_template": "{video_name}_{timestamp}",
-  "output_filename_template": "{video_name}_{basename}_{fly_label}_{timestamp}"
+  "output_filename_template": "{video_name}_{basename}_{fly_label}_{timestamp}",
+  "upper_tracking_limit_px": 36
 }
